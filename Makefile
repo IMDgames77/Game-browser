@@ -21,16 +21,33 @@ LDFLAGS := -m elf_x86_64 -pie --script $(TOOLCHAIN)/link.x --eh-frame-hdr \
 CC      := clang
 LD      := ld.lld
 BIN     := $(TOOLCHAIN)/bin/linux
-_unused := $(shell mkdir -p $(INTDIR) sce_sys)
+_unused := $(shell mkdir -p $(INTDIR) sce_sys sce_module sce_sys/about)
 
 all: $(CONTENT_ID).pkg
 
+# 1. نسخ وحدات النظام الضرورية من سلسلة الأدوات
+sce_module/libc.prx:
+	mkdir -p sce_module
+	cp -f $(TOOLCHAIN)/src/modules/libc.prx $@
+
+sce_module/libSceFios2.prx:
+	mkdir -p sce_module
+	cp -f $(TOOLCHAIN)/src/modules/libSceFios2.prx $@
+
+# 2. نسخ ملف حقوق النشر (right.sprx)
+sce_sys/about/right.sprx:
+	mkdir -p sce_sys/about
+	cp -f $(TOOLCHAIN)/src/modules/right.sprx $@
+
+# 3. بناء الحزمة النهائية مع تضمين جميع الملفات
 $(CONTENT_ID).pkg: pkg.gp4
 	$(BIN)/PkgTool.Core pkg_build $< .
 
-pkg.gp4: eboot.bin sce_sys/param.sfo sce_sys/icon0.png url.txt
+pkg.gp4: eboot.bin sce_sys/param.sfo sce_sys/icon0.png url.txt \
+         sce_module/libc.prx sce_module/libSceFios2.prx sce_sys/about/right.sprx
 	$(BIN)/create-gp4 -out $@ --content-id=$(CONTENT_ID) --files "$^"
 
+# 4. إنشاء ملف param.sfo (الإعدادات صحيحة)
 sce_sys/param.sfo: Makefile
 	$(BIN)/PkgTool.Core sfo_new $@
 	$(BIN)/PkgTool.Core sfo_setentry $@ APP_TYPE  --type Integer --maxsize 4  --value 1
@@ -44,6 +61,7 @@ sce_sys/param.sfo: Makefile
 	$(BIN)/PkgTool.Core sfo_setentry $@ TITLE_ID  --type Utf8    --maxsize 12 --value '$(TITLE_ID)'
 	$(BIN)/PkgTool.Core sfo_setentry $@ VERSION   --type Utf8    --maxsize 8  --value '$(VERSION)'
 
+# 5. إنشاء eboot.bin بصيغة FSELF موقعة
 eboot.bin: $(OBJS)
 	$(LD) $(OBJS) -o $(INTDIR)/app.elf $(LDFLAGS)
 	$(BIN)/create-fself -in=$(INTDIR)/app.elf -out=$(INTDIR)/app.oelf \
@@ -53,4 +71,4 @@ $(INTDIR)/%.o: $(SRCDIR)/%.c
 	$(CC) $(CFLAGS) -o $@ $<
 
 clean:
-	rm -rf $(INTDIR) *.pkg pkg.gp4 eboot.bin sce_sys/param.sfo
+	rm -rf $(INTDIR) *.pkg pkg.gp4 eboot.bin sce_sys/param.sfo sce_module sce_sys/about
