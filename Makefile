@@ -1,3 +1,6 @@
+# الحل النهائي لمشكلة ICU في PkgTool.Core
+export DOTNET_SYSTEM_GLOBALIZATION_INVARIANT := 1
+
 TITLE      ?= PS4 Web App
 VERSION    ?= 01.00
 TITLE_ID   ?= WEBX00001
