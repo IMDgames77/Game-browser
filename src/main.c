@@ -14,7 +14,7 @@ static void notify(const char *msg) {
     OrbisNotificationRequest req;
     memset(&req, 0, sizeof(req));
     strncpy(req.message, msg, sizeof(req.message) - 1);
-    req.type = NotificationRequest;   // <-- الاسم الصحيح هنا
+    req.type = NotificationRequest;
     req.targetId = -1;
     sceKernelSendNotificationRequest(0, &req, sizeof(req), 0);
 }
@@ -62,12 +62,13 @@ int main(void) {
     const char *argv[2] = { url, NULL };
     set_home(url);
 
-    if (sceLncUtilLaunchApp(ORBISWEB, argv, NULL) >= 0) return 0;
+    struct stat st;
+    if (stat("/user/app/WISP00001/eboot.bin", &st) == 0) {
+        sceSystemServiceLaunchApp(ORBISWEB, argv, NULL);
+    } else {
+        notify("OrbisWeb غير مثبت — فتح متصفح النظام");
+        sceSystemServiceLaunchApp(SYSWEB, argv, NULL);
+    }
 
-    notify("OrbisWeb غير مثبت — فتح متصفح النظام");
-    if (sceLncUtilLaunchApp(SYSWEB, argv, NULL) >= 0) return 0;
-
-    notify("تعذّر فتح أي متصفح");
-    sceKernelSleep(4);
-    return 1;
+    return 0;
 }
