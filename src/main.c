@@ -6,17 +6,19 @@
 #include <orbis/libkernel.h>
 #include <orbis/SystemService.h>
 #include <orbis/UserService.h>
+#include <orbis/LncUtil.h>   // ضروري لاستخدام sceLncUtilLaunchApp
 
 #define ORBISWEB "WISP00001"
 #define SYSWEB   "NPXS20001"
 
-typedef struct { char pad[45]; char message[3075]; } notify_t;
-int sceKernelSendNotificationRequest(int, notify_t *, size_t, int);
-
+// استخدام النوع الرسمي OrbisNotificationRequest بدلاً من notify_t
 static void notify(const char *msg) {
-    notify_t n; memset(&n, 0, sizeof(n));
-    strncpy(n.message, msg, sizeof(n.message) - 1);
-    sceKernelSendNotificationRequest(0, &n, sizeof(n), 0);
+    OrbisNotificationRequest req;
+    memset(&req, 0, sizeof(req));
+    strncpy(req.message, msg, sizeof(req.message) - 1);
+    req.type = OrbisNotificationRequestType::NotificationRequest;
+    req.targetId = -1;
+    sceKernelSendNotificationRequest(0, &req, sizeof(req), 0);
 }
 
 static int read_url(char *out, size_t cap) {
@@ -29,7 +31,6 @@ static int read_url(char *out, size_t cap) {
     return n ? 0 : -1;
 }
 
-/* يضبط صفحة البداية لـ OrbisWeb مع الاحتفاظ بنسخة احتياطية من الإعدادات */
 static void set_home(const char *url) {
     mkdir("/data/Wisp", 0777);
     char old[8192] = {0};
@@ -53,6 +54,7 @@ int main(void) {
     char url[2048];
     sceSystemServiceHideSplashScreen();
     sceUserServiceInitialize(NULL);
+    sceLncUtilInitialize();   // تهيئة LncUtil قبل استخدام sceLncUtilLaunchApp
 
     if (read_url(url, sizeof(url)) != 0) {
         notify("url.txt مفقود داخل الحزمة");
@@ -63,10 +65,11 @@ int main(void) {
     const char *argv[2] = { url, NULL };
     set_home(url);
 
-    if (sceSystemServiceLaunchApp(ORBISWEB, argv, NULL) >= 0) return 0;
+    // sceLncUtilLaunchApp تُرجع int، لذا يمكن استخدام >= 0
+    if (sceLncUtilLaunchApp(ORBISWEB, argv, NULL) >= 0) return 0;
 
     notify("OrbisWeb غير مثبت — فتح متصفح النظام");
-    if (sceSystemServiceLaunchApp(SYSWEB, argv, NULL) >= 0) return 0;
+    if (sceLncUtilLaunchApp(SYSWEB, argv, NULL) >= 0) return 0;
 
     notify("تعذّر فتح أي متصفح");
     sceKernelSleep(4);
