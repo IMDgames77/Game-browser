@@ -1,0 +1,134 @@
+name: Build PS4 PKG
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: "Website URL (https://...)"
+        required: true
+      name:
+        description: "App name (English only)"
+        required: true
+        default: "My Site"
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y clang-18 lld-18 make
+          # PkgTool.Core needs OpenSSL 1.1
+          POOL=http://security.ubuntu.com/ubuntu/pool/main/o/openssl
+          DEB=$(curl -fsSL $POOL/ | grep -o 'libssl1\.1_1\.1\.1f[^"<>]*_amd64\.deb' | sort -uV | tail -n1)
+          curl -fsSL -o /tmp/libssl.deb "$POOL/$DEB"
+          dpkg-deb -x /tmp/libssl.deb /tmp/ssl
+          curl -fsSL --retry 3 -o /tmp/oo.tar.gz https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/download/v0.5.4/toolchain-llvm-18.tar.gz
+          tar -xzf /tmp/oo.tar.gz -C /tmp
+          chmod -R +x /tmp/OpenOrbis/PS4Toolchain/bin/linux
+      - name: Build PKG
+        env:
+          OO_PS4_TOOLCHAIN: /tmp/OpenOrbis/PS4Toolchain
+          DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: "1"
+          APP_URL: ${{ inputs.url }}
+          APP_NAME: ${{ inputs.name }}
+        run: |
+          set -euo pipefail
+          export PATH="/usr/lib/llvm-18/bin:$PATH"
+          export LD_LIBRARY_PATH=/tmp/ssl/usr/lib/x86_64-linux-gnu
+          cat > /tmp/url2pkg.py <<'PYEOF'
+          #!/usr/bin/env python3
+          """url2pkg: يبني PKG لجهاز PS4 معدل يفتح رابط ويب في المتصفح.
+          المتطلبات: Linux أو WSL، و make و clang و lld، و OpenOrbis (المتغير OO_PS4_TOOLCHAIN).
+          الاستخدام: python3 url2pkg.py https://example.com "My Site" [--icon icon.png]
+          """
+          import argparse, hashlib, json, os, re, shutil, subprocess, sys
+          from pathlib import Path
+          from urllib.parse import quote, urlparse
+
+          MAIN = r'''#include <stdint.h>
+          extern "C" {
+          int32_t sceSystemServiceLaunchWebBrowser(const char *uri, void *reserved);
+          int32_t sceSystemServiceHideSplashScreen(void);
+          int32_t sceKernelUsleep(uint32_t us);
+          }
+          int main(void) {
+              sceSystemServiceHideSplashScreen();
+              sceKernelUsleep(1000000);
+              sceSystemServiceLaunchWebBrowser(__URL__, 0);
+              for (;;) sceKernelUsleep(1000000);
+          }
+          '''
+
+          def patch(text, key, value):
+              new, n = re.subn(rf"^{key}\s*:?=.*$", lambda m: f"{key} := {value}", text, flags=re.M)
+              if not n:
+                  sys.exit(f"لم أجد {key} في Makefile")
+              return new
+
+          def main():
+              p = argparse.ArgumentParser()
+              p.add_argument("url")
+              p.add_argument("name", help="اسم التطبيق بالإنجليزية")
+              p.add_argument("--icon", help="صورة PNG بحجم 512x512")
+              a = p.parse_args()
+
+              u = urlparse(a.url)
+              if u.scheme not in ("http", "https") or not u.netloc:
+                  sys.exit("اكتب رابطا كاملا يبدأ بـ http:// أو https://")
+              if not re.fullmatch(r"[A-Za-z0-9 _-]{1,40}", a.name):
+                  sys.exit("الاسم: حروف إنجليزية وأرقام ومسافات فقط (40 كحد أقصى)")
+              sdk = os.environ.get("OO_PS4_TOOLCHAIN")
+              if not sdk:
+                  sys.exit("اضبط المتغير OO_PS4_TOOLCHAIN أولا")
+              sample = Path(sdk) / "samples" / "hello_world"
+              if not sample.is_dir():
+                  sys.exit(f"المجلد غير موجود: {sample}")
+
+              url = quote(a.url, safe=":/?#[]@!$&'()*+,;=%-._~")
+              digest = hashlib.sha256(url.encode()).hexdigest()
+              title_id = f"URLP{int(digest[:8], 16) % 100000:05d}"
+              content_id = f"IV0000-{title_id}_00-{digest[:16].upper()}"
+
+              work = Path("build").resolve() / title_id / "hello_world"
+              shutil.rmtree(work, ignore_errors=True)
+              shutil.copytree(sample, work, ignore=shutil.ignore_patterns("x64", "*.pkg", "*.o", "eboot.bin", "*.gp4", "param.sfo"))
+
+              src = work / "hello_world"
+              for f in list(src.glob("*.c")) + list(src.glob("*.cpp")):
+                  f.unlink()
+              (src / "main.cpp").write_text(MAIN.replace("__URL__", json.dumps(url)))
+
+              mk = work / "Makefile"
+              text = mk.read_text()
+              for key, val in (("TITLE", a.name), ("TITLE_ID", title_id), ("CONTENT_ID", content_id)):
+                  text = patch(text, key, val)
+              text, n = re.subn(r"^(LIBS\s*:?=.*)$", r"\1 -lSceSystemService", text, count=1, flags=re.M)
+              if not n:
+                  sys.exit("لم أجد LIBS في Makefile")
+              mk.write_text(text)
+
+              if a.icon:
+                  shutil.copyfile(a.icon, work / "sce_sys" / "icon0.png")
+
+              env = dict(os.environ, DOTNET_SYSTEM_GLOBALIZATION_INVARIANT="1")
+              subprocess.run(["make"], cwd=work, env=env, check=True)
+              pkgs = list(work.glob("*.pkg"))
+              if not pkgs:
+                  sys.exit("انتهى البناء بدون ملف PKG")
+              out = Path(f"{title_id}.pkg")
+              shutil.copyfile(pkgs[0], out)
+              print("تم:", out.resolve())
+
+          if __name__ == "__main__":
+              main()
+          PYEOF
+          ICON=()
+          if [ -f icon.png ]; then ICON=(--icon "$PWD/icon.png"); fi
+          python3 /tmp/url2pkg.py "$APP_URL" "$APP_NAME" "${ICON[@]}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ps4-pkg
+          path: "*.pkg"
+          if-no-files-found: error
