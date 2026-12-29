@@ -32,10 +32,15 @@ jobs:
           echo "TITLE_ID=$TID" >> $GITHUB_ENV
           echo "CONTENT_ID=IV0000-${TID}_00-WEBAPP0000000000" >> $GITHUB_ENV
 
-      - name: تثبيت الاعتماديات
+      - name: تثبيت الاعتماديات (بما في ذلك libssl1.1)
         run: |
           sudo apt-get update
           sudo apt-get install -y make curl libicu-dev clang lld
+          # تنزيل وتثبيت مكتبة libssl1.1 القديمة المطلوبة لأداة PkgTool.Core
+          curl -fsSLO "http://old-releases.ubuntu.com/ubuntu/pool/main/o/openssl/libssl1.1_1.1.1l-1ubuntu1.6_amd64.deb"
+          sudo dpkg -i libssl1.1_1.1.1l-1ubuntu1.6_amd64.deb
+          sudo apt-get install -f -y
+          rm -f libssl1.1_1.1.1l-1ubuntu1.6_amd64.deb
 
       - name: تنزيل سلسلة أدوات OpenOrbis
         run: |
