@@ -14,7 +14,7 @@ static void notify(const char *msg) {
     OrbisNotificationRequest req;
     memset(&req, 0, sizeof(req));
     strncpy(req.message, msg, sizeof(req.message) - 1);
-    req.type = OrbisNotificationRequestType::NotificationRequest;
+    req.type = NotificationRequest;   // <-- الاسم الصحيح هنا
     req.targetId = -1;
     sceKernelSendNotificationRequest(0, &req, sizeof(req), 0);
 }
@@ -62,7 +62,6 @@ int main(void) {
     const char *argv[2] = { url, NULL };
     set_home(url);
 
-    // استخدام sceLncUtilLaunchApp المُعرّفة في SystemService.h
     if (sceLncUtilLaunchApp(ORBISWEB, argv, NULL) >= 0) return 0;
 
     notify("OrbisWeb غير مثبت — فتح متصفح النظام");
